@@ -33,3 +33,8 @@ node_modules/
 *.log
 
 *.md
+.spec/
+.repotalk/
+.claude/
+.abcoder/
+.mcp.json

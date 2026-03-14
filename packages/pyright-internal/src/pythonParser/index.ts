@@ -2,6 +2,9 @@
 import * as path from 'path';
 import * as fs from 'fs';
 
+// 导出 parseRepository 函数
+export { parseRepository };
+
 // 导入 UniAST 类型定义
 import { Repository, Module, Package, Function, Type, Var, Node, Dependency, Identity, Relation } from './types/uniast';
 
