@@ -1,0 +1,4 @@
+#!/bin/sh
+# Set default max-old-space-size to 4096MB, configurable via NODE_MAX_OLD_SPACE_SIZE env
+MAX_MEM="${NODE_MAX_OLD_SPACE_SIZE:-4096}"
+exec node --max-old-space-size="$MAX_MEM" "$(dirname "$0")/../out/src/pythonParser/index.js" "$@"

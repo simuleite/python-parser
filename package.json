@@ -5,7 +5,7 @@
     "workspaces": ["packages/*"],
     "description": "Python repository parser using pyright-internal",
     "bin": {
-        "python-parser": "packages/pyright-internal/out/src/pythonParser/index.js"
+        "python-parser": "packages/pyright-internal/bin/python-parser"
     },
     "scripts": {
         "build": "npm run build -w packages/pyright-internal",

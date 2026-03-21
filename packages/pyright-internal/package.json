@@ -10,7 +10,7 @@
         "out"
     ],
     "scripts": {
-        "build": "tsc && node scripts/build-cli.js",
+        "build": "tsc",
         "clean": "shx rm -rf ./dist ./out",
         "webpack:testserver": "webpack --config ./src/tests/lsp/webpack.testserver.config.js --mode=development",
         "webpack:testserver:watch": "npm run clean && webpack --config ./src/tests/lsp/webpack.testserver.config.js --mode development --watch --progress",

@@ -81,8 +81,8 @@ function isTypeAliasDecl(decl: any): boolean {
 function extractClassMembers(
     classDecl: any,
     evaluator: TypeEvaluator
-): { methods: string[]; vars: string[] } {
-    const members = { methods: [] as string[], vars: [] as string[] };
+): { methods: { name: string; decl: any }[]; vars: string[] } {
+    const members = { methods: [] as { name: string; decl: any }[], vars: [] as string[] };
 
     if (!classDecl.node) {
         return members;
@@ -105,17 +105,12 @@ function extractClassMembers(
                     const memberName = result.value[0];
                     const memberSymbol = result.value[1];
 
-                    // 跳过内置属性
-                    if (memberName.startsWith('__') && memberName.endsWith('__')) {
-                        continue;
-                    }
-
                     const memberDecls = memberSymbol.getDeclarations();
                     if (memberDecls.length > 0) {
                         const memberDecl = memberDecls[0];
 
                         if (memberDecl.type === DeclarationType.Function) {
-                            members.methods.push(memberName);
+                            members.methods.push({ name: memberName, decl: memberDecl });
                         } else if (memberDecl.type === DeclarationType.Variable) {
                             members.vars.push(memberName);
                         }
@@ -191,6 +186,7 @@ class SymbolReferenceWalker extends ParseTreeWalker {
         private parseRoot: ParseNode,
         private evaluator: TypeEvaluator,
         private filePath: string,
+        private verbose: boolean = false,
     ) {
         super();
     }
@@ -277,6 +273,7 @@ class SymbolReferenceWalker extends ParseTreeWalker {
         }
 
         if (nameNode) {
+            if (this.verbose) console.error('[DEBUG] visitCall: ' + nameNode.d.value + ' at ' + node.start);
             this._resolveNameNode(nameNode, 'call', node.start);
         }
         return true;
@@ -402,6 +399,9 @@ class SymbolReferenceWalker extends ParseTreeWalker {
             if (declInfo?.decls && declInfo.decls.length > 0) {
                 for (const decl of declInfo.decls) {
                     const resolvedDecl = this.evaluator.resolveAliasDeclaration(decl, true);
+                    if (this.verbose) {
+                        console.error(`[DEBUG] resolve: ${nameValue} decl.type=${decl.type} resolved.type=${resolvedDecl?.type}`);
+                    }
                     if (resolvedDecl &&
                         (resolvedDecl.type === DeclarationType.Function ||
                          resolvedDecl.type === DeclarationType.Class ||
@@ -417,6 +417,9 @@ class SymbolReferenceWalker extends ParseTreeWalker {
                             nodeLine,
                             kind,
                         });
+                        if (this.verbose) {
+                            console.error(`[DEBUG] ADDED reference: ${nameValue} -> ${filePath}:${Line}`);
+                        }
                         break;
                     }
                 }
@@ -466,6 +469,9 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
     const pythonFiles = scanPythonFiles(repoPath);
 
     if (verbose) console.error('Python files found:', pythonFiles.length);
+    if (verbose) {
+        console.error('Python files:', pythonFiles);
+    }
 
     if (pythonFiles.length === 0) {
         console.error('No Python files found in:', repoPath);
@@ -484,7 +490,7 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
     await program.analyze();
 
     // 7. 收集结果
-    const modName = path.basename(repoPath);
+    const modName = '.';
     const result: Repository = {
         id: repoPath,
         ASTVersion: 'v0.1.5',
@@ -521,6 +527,7 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
             parseResults.parserOutput.parseTree,
             evaluator,
             fileUri.getFilePath(),
+            verbose,
         );
         collector.scanDefinitions(); // 预扫描定义点
         const refs = collector.collect();
@@ -538,9 +545,21 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
     }
 
     // 第二遍: 遍历 symbolTable 收集符号
+    if (verbose) {
+        console.error(`[DEBUG] Processing ${fileUris.length} files`);
+    }
     for (const fileUri of fileUris) {
+        const filePath = fileUri.getFilePath();
+        if (verbose) {
+            console.error(`[DEBUG] Processing file: ${filePath}`);
+        }
         const sourceFileInfo = program.getSourceFileInfo(fileUri);
-        if (!sourceFileInfo) continue;
+        if (!sourceFileInfo) {
+            if (verbose) {
+                console.error(`[DEBUG] No sourceFileInfo for ${filePath}`);
+            }
+            continue;
+        }
 
         const boundSourceFile = sourceFileInfo.sourceFile;
         const symbolTable = boundSourceFile.getModuleSymbolTable();
@@ -548,10 +567,8 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
         const relativePath = fileUri.getFilePath().replace(repoPath + '/', '');
         const packageName = path.basename(fileUri.getFilePath(), '.py');
-        const relPkgPath = path.dirname(relativePath);
-        // 绝对 pkgPath = modName/relPkgPath，例如 myproject/src/utils
-        const absPkgPath = relPkgPath === '.' ? modName : `${modName}/${relPkgPath}`;
-        const pkgPathKey = absPkgPath;
+        // PkgPath 使用文件路径，符合 Python 灵活模块系统
+        const pkgPathKey = relativePath;
 
         // 获取文件依赖
         const fileDeps = fileDependencyMap.get(fileUri.getFilePath()) || [];
@@ -577,7 +594,7 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
             module.Packages[pkgPathKey] = {
                 IsMain: packageName === '__main__',
                 IsTest: packageName.startsWith('test_') || packageName.endsWith('_test'),
-                PkgPath: absPkgPath,
+                PkgPath: pkgPathKey,
                 Functions: {},
                 Types: {},
                 Vars: {},
@@ -590,12 +607,15 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
         if (!module.Files) module.Files = {};
         module.Files[relativePath] = {
             Path: relativePath,
-            Package: absPkgPath,
+            Package: pkgPathKey,
             Imports: [],
         };
 
         // 遍历所有 symbols
         for (const [name, symbol] of symbolTable) {
+            if (verbose) {
+                console.error(`[DEBUG] Processing symbol: ${name}`);
+            }
             const declarations = symbol.getDeclarations();
 
             for (const decl of declarations) {
@@ -631,9 +651,16 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
                     // 收集该函数的依赖 (从预收集过滤的依赖中)
                     // 使用 nodeLine (字符偏移) 是否落在函数体内 [startOffset, endOffset) 来过滤
+                    if (name === 'main' && verbose) {
+                        console.error(`[DEBUG] main function: startOffset=${startOffset}, endOffset=${endOffset}, file=${relativePath}`);
+                        console.error(`[DEBUG] main fileDeps (${fileDeps.length}):`, JSON.stringify(fileDeps.filter(d => d.kind === 'call').map(d => ({name: d.name, nodeLine: d.nodeLine}))));
+                    }
                     const funcDeps = fileDeps.filter(d =>
                         d.nodeLine >= startOffset && d.nodeLine < endOffset
                     );
+                    if (name === 'main' && verbose) {
+                        console.error(`[DEBUG] main funcDeps:`, JSON.stringify(funcDeps.map(d => ({name: d.name, nodeLine: d.nodeLine}))));
+                    }
 
                     pkg.Functions![name] = {
                         Exported: true,
@@ -649,17 +676,15 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                     } as any;
 
                     // 添加到 Graph (收集依赖信息)
-                    const funcKey = `${modName}?${pkg.PkgPath}#${name}`;
+                    const funcKey = `${modName}?${relativePath}#${name}`;
                     const funcDependencies = funcDeps.map(fc => {
-                        // 从 fc.file 推导 PkgPath
+                        // 直接使用文件路径作为 PkgPath
                         const depRelativePath = fc.file.replace(repoPath + '/', '');
-                        const depRelPkgPath = path.dirname(depRelativePath);
-                        const depAbsPkgPath = depRelPkgPath === '.' ? modName : `${modName}/${depRelPkgPath}`;
 
                         return {
                             Kind: 'Dependency',
                             ModPath: modName,
-                            PkgPath: depAbsPkgPath,
+                            PkgPath: depRelativePath,
                             Name: fc.name,
                             Line: fc.Line,
                         };
@@ -667,12 +692,15 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
                     graph[funcKey] = {
                         ModPath: modName,
-                        PkgPath: pkg.PkgPath,
+                        PkgPath: relativePath,
                         Name: name,
                         Type: 'FUNC',
                         References: [],
                         Dependencies: funcDependencies,
                     } as any;
+                    if (name === 'main' && verbose) {
+                        console.error(`[DEBUG] graph[${funcKey}] =`, JSON.stringify(funcDependencies));
+                    }
 
                 } else if (decl.type === DeclarationType.Class) {
                     const classNode = decl.node;
@@ -712,13 +740,11 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
                                             // 添加到依赖
                                             const baseRelativePath = baseFilePath.replace(repoPath + '/', '');
-                                            const baseRelPkgPath = path.dirname(baseRelativePath);
-                                            const baseAbsPkgPath = baseRelPkgPath === '.' ? modName : `${modName}/${baseRelPkgPath}`;
 
                                             classDeps.push({
                                                 Kind: 'Inherit',
                                                 ModPath: modName,
-                                                PkgPath: baseAbsPkgPath,
+                                                PkgPath: baseRelativePath,
                                                 Name: baseName,
                                                 Line: baseLine,
                                             });
@@ -741,20 +767,61 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                         Line: decl.range.start.line + 1,
                         Content: content,
                         // 添加类成员信息
-                        Methods: classMembers.methods,
+                        Methods: classMembers.methods.map(m => m.name),
                         Vars: classMembers.vars,
                     } as any;
 
                     // 添加到 Graph
-                    const classKey = `${modName}?${pkg.PkgPath}#${name}`;
+                    const classKey = `${modName}?${relativePath}#${name}`;
                     graph[classKey] = {
                         ModPath: modName,
-                        PkgPath: pkg.PkgPath,
+                        PkgPath: relativePath,
                         Name: name,
                         Type: 'TYPE',
                         References: [],
                         Dependencies: classDeps,
                     } as any;
+
+                    // 添加类方法到 Graph
+                    for (const method of classMembers.methods) {
+                        const methodName = `${name}.${method.name}`;
+                        const methodKey = `${modName}?${relativePath}#${methodName}`;
+                        const methodNode = method.decl.node;
+
+                        let methodContent = '';
+                        try {
+                            if (methodNode) {
+                                const fileContent = sourceFileContents.get(fileUri.getFilePath()) || '';
+                                const startOffset = methodNode.start;
+                                const endOffset = methodNode.start + methodNode.length;
+                                methodContent = fileContent.substring(startOffset, endOffset);
+                            }
+                        } catch (e) {
+                            // 忽略错误
+                        }
+
+                        graph[methodKey] = {
+                            ModPath: modName,
+                            PkgPath: relativePath,
+                            Name: methodName,
+                            Type: 'FUNC',
+                            References: [],
+                            Dependencies: [],
+                        } as any;
+
+                        // 添加到 Packages.Functions
+                        pkg.Functions![methodName] = {
+                            Exported: true,
+                            IsMethod: true,
+                            IsInterfaceMethod: false,
+                            ModPath: modName,
+                            PkgPath: relativePath,
+                            Name: methodName,
+                            File: relativePath,
+                            Line: method.decl.range.start.line + 1,
+                            Content: methodContent,
+                        } as any;
+                    }
 
                 } else if (decl.type === DeclarationType.Variable) {
                     // 使用 pyright API 区分类型别名和普通变量
@@ -787,10 +854,10 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                         } as any;
 
                         // 添加到 Graph
-                        const typeKey = `${modName}?${pkg.PkgPath}#${name}`;
+                        const typeKey = `${modName}?${relativePath}#${name}`;
                         graph[typeKey] = {
                             ModPath: modName,
-                            PkgPath: pkg.PkgPath,
+                            PkgPath: relativePath,
                             Name: name,
                             Type: 'TYPE',
                             References: [],
@@ -828,16 +895,55 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                         } as any;
 
                         // 添加到 Graph
-                        const varKey = `${modName}?${pkg.PkgPath}#${name}`;
+                        const varKey = `${modName}?${relativePath}#${name}`;
                         graph[varKey] = {
                             ModPath: modName,
-                            PkgPath: pkg.PkgPath,
+                            PkgPath: relativePath,
                             Name: name,
                             Type: 'VAR',
                             References: [],
                             Dependencies: [],
                         } as any;
                     }
+                } else if (decl.type === DeclarationType.Alias) {
+                    // 处理 import 别名
+                    // 获取 import 语句源代码
+                    const aliasNode = decl.node;
+                    let content = '';
+                    try {
+                        if (aliasNode) {
+                            const fileContent = sourceFileContents.get(fileUri.getFilePath()) || '';
+                            const startOffset = aliasNode.start;
+                            const endOffset = aliasNode.start + aliasNode.length;
+                            content = fileContent.substring(startOffset, endOffset);
+                        }
+                    } catch (e) {
+                        // 忽略错误
+                    }
+
+                    // 解析 import 来源
+                    let importFrom = '';
+                    let importAs = name;
+                    
+                    // 从 node 提取 import 信息
+                    // ImportAsNode: import xxx
+                    // ImportFromNode: from xxx import yyy
+                    if (aliasNode) {
+                        if ('moduleName' in aliasNode && aliasNode.moduleName) {
+                            importFrom = aliasNode.moduleName as string;
+                        }
+                    }
+
+                    // 添加到 Graph
+                    const importKey = `${modName}?${relativePath}#${name}`;
+                    graph[importKey] = {
+                        ModPath: modName,
+                        PkgPath: relativePath,
+                        Name: name,
+                        Type: 'IMPORT',
+                        References: [],
+                        Dependencies: [],
+                    } as any;
                 }
             }
         }
@@ -849,8 +955,15 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
     for (const pkgKey of Object.keys(modules[modName]?.Packages || {})) {
         allPkgPaths.add(pkgKey);
     }
+    if (verbose) {
+        console.error(`[DEBUG] allPkgPaths:`, [...allPkgPaths]);
+        console.error(`[DEBUG] modName:`, modName);
+    }
 
     for (const [key, node] of Object.entries(graph)) {
+        if (verbose) {
+            console.error(`[DEBUG] processing graph node: ${key}, deps=${node.Dependencies?.length || 0}`);
+        }
         if (!node.Dependencies || node.Dependencies.length === 0) continue;
 
         const validDeps: typeof node.Dependencies = [];
@@ -860,11 +973,18 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
             const depAbsPkgPath = dep.PkgPath || modName;
             const exactKey = `${dep.ModPath || modName}?${depAbsPkgPath}#${dep.Name}`;
 
+            if (verbose && node.Name === 'main') {
+                console.error(`[DEBUG] checking dep ${dep.Name}: exactKey=${exactKey}, graph has? ${!!graph[exactKey]}`);
+            }
+
             // 首先尝试精确匹配
             let depNode = graph[exactKey];
 
             // 如果精确匹配找不到，才尝试其他 PkgPath 组合
             if (!depNode) {
+                if (verbose && node.Name === 'main') {
+                    console.error(`[DEBUG] exactKey not found, trying alternatives`);
+                }
                 const possibleKeys = [
                     `${dep.ModPath || modName}?${modName}#${dep.Name}`,  // 根目录
                 ];
@@ -872,6 +992,9 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                     possibleKeys.push(`${modName}?${pkgPath}#${dep.Name}`);
                 }
                 for (const depKey of possibleKeys) {
+                    if (verbose && node.Name === 'main') {
+                        console.error(`[DEBUG] trying key: ${depKey}, found? ${!!graph[depKey]}`);
+                    }
                     if (graph[depKey]) {
                         depNode = graph[depKey];
                         break;
