@@ -5,6 +5,9 @@ typeshed-fallback/
 dist/
 *.pyi
 
+# Type declarations for Promise extensions
+!packages/**/typings/**/*.d.ts
+
 # 通用 Python 缓存
 __pycache__/
 *.py[cod]

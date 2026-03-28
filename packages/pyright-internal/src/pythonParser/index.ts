@@ -569,6 +569,8 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
         const packageName = path.basename(fileUri.getFilePath(), '.py');
         // PkgPath 使用文件路径，符合 Python 灵活模块系统
         const pkgPathKey = relativePath;
+        // Graph key 中不带 .py 后缀，与 Go parser 保持一致
+        const pkgPathForKey = relativePath.replace(/\.py$/, '');
 
         // 获取文件依赖
         const fileDeps = fileDependencyMap.get(fileUri.getFilePath()) || [];
@@ -676,15 +678,16 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                     } as any;
 
                     // 添加到 Graph (收集依赖信息)
-                    const funcKey = `${modName}?${relativePath}#${name}`;
+                    const funcKey = `${modName}?${pkgPathForKey}#${name}`;
                     const funcDependencies = funcDeps.map(fc => {
                         // 直接使用文件路径作为 PkgPath
                         const depRelativePath = fc.file.replace(repoPath + '/', '');
+                        const depPkgPath = depRelativePath.replace(/\.py$/, '');
 
                         return {
                             Kind: 'Dependency',
                             ModPath: modName,
-                            PkgPath: depRelativePath,
+                            PkgPath: depPkgPath,
                             Name: fc.name,
                             Line: fc.Line,
                         };
@@ -692,7 +695,7 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
                     graph[funcKey] = {
                         ModPath: modName,
-                        PkgPath: relativePath,
+                        PkgPath: pkgPathForKey,
                         Name: name,
                         Type: 'FUNC',
                         References: [],
@@ -740,11 +743,12 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
                                             // 添加到依赖
                                             const baseRelativePath = baseFilePath.replace(repoPath + '/', '');
+                                            const basePkgPath = baseRelativePath.replace(/\.py$/, '');
 
                                             classDeps.push({
                                                 Kind: 'Inherit',
                                                 ModPath: modName,
-                                                PkgPath: baseRelativePath,
+                                                PkgPath: basePkgPath,
                                                 Name: baseName,
                                                 Line: baseLine,
                                             });
@@ -772,10 +776,10 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                     } as any;
 
                     // 添加到 Graph
-                    const classKey = `${modName}?${relativePath}#${name}`;
+                    const classKey = `${modName}?${pkgPathForKey}#${name}`;
                     graph[classKey] = {
                         ModPath: modName,
-                        PkgPath: relativePath,
+                        PkgPath: pkgPathForKey,
                         Name: name,
                         Type: 'TYPE',
                         References: [],
@@ -785,7 +789,7 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                     // 添加类方法到 Graph
                     for (const method of classMembers.methods) {
                         const methodName = `${name}.${method.name}`;
-                        const methodKey = `${modName}?${relativePath}#${methodName}`;
+                        const methodKey = `${modName}?${pkgPathForKey}#${methodName}`;
                         const methodNode = method.decl.node;
 
                         let methodContent = '';
@@ -802,7 +806,7 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
 
                         graph[methodKey] = {
                             ModPath: modName,
-                            PkgPath: relativePath,
+                            PkgPath: pkgPathForKey,
                             Name: methodName,
                             Type: 'FUNC',
                             References: [],
@@ -854,10 +858,10 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                         } as any;
 
                         // 添加到 Graph
-                        const typeKey = `${modName}?${relativePath}#${name}`;
+                        const typeKey = `${modName}?${pkgPathForKey}#${name}`;
                         graph[typeKey] = {
                             ModPath: modName,
-                            PkgPath: relativePath,
+                            PkgPath: pkgPathForKey,
                             Name: name,
                             Type: 'TYPE',
                             References: [],
@@ -895,10 +899,10 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                         } as any;
 
                         // 添加到 Graph
-                        const varKey = `${modName}?${relativePath}#${name}`;
+                        const varKey = `${modName}?${pkgPathForKey}#${name}`;
                         graph[varKey] = {
                             ModPath: modName,
-                            PkgPath: relativePath,
+                            PkgPath: pkgPathForKey,
                             Name: name,
                             Type: 'VAR',
                             References: [],
@@ -935,10 +939,10 @@ async function parseRepository(repoPath: string, verbose: boolean = false) {
                     }
 
                     // 添加到 Graph
-                    const importKey = `${modName}?${relativePath}#${name}`;
+                    const importKey = `${modName}?${pkgPathForKey}#${name}`;
                     graph[importKey] = {
                         ModPath: modName,
-                        PkgPath: relativePath,
+                        PkgPath: pkgPathForKey,
                         Name: name,
                         Type: 'IMPORT',
                         References: [],
